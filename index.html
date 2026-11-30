@@ -45,6 +45,16 @@ small{color:var(--sub)}
 </section>
 
 <section class="card">
+  <label for="sdate">ダイエット開始日</label>
+  <input id="sdate" type="date">
+  <div class="row" style="margin-top:10px">
+    <div><label for="sw">開始時の体重 (kg)</label><input id="sw" type="number" inputmode="decimal" step="0.1"></div>
+    <div><label for="sf">開始時の体脂肪率 (%)</label><input id="sf" type="number" inputmode="decimal" step="0.1"></div>
+  </div>
+  <small>空欄の場合は、最初に保存した記録を開始値として使います。</small>
+</section>
+
+<section class="card">
   <canvas id="cv" width="1200" height="675"></canvas>
   <div class="pick">
     <button class="sub" id="prev" aria-label="前のイラスト">‹</button>
@@ -77,10 +87,24 @@ small{color:var(--sub)}
 // ===== 設定 =====
 const COUNT = 30;                       // イラスト枚数(illustrations/01〜30)
 const EXTS = ['webp','png','jpg'];      // 探す拡張子
-const W = 1200, H = 675, PANEL = 600;   // 左パネル幅=600、右イラスト=600x675
+const W = 1200, H = 675, PANEL = 400;   // 左パネル幅=400、右イラスト=800x675(1:2)
 const FONT = '"Zen Maru Gothic", "Hiragino Maru Gothic ProN", sans-serif';
 const COL = {bg:'#f3f8f6', ink:'#1f2d2b', sub:'#5b6b68', acc:'#2f7d6d', up:'#c0562f', down:'#2f7d6d'};
-const KEY = 'bodylog.v1';
+const KEY = 'bodylog.v1', CFG_KEY = 'bodylog.cfg.v1';
+let cfg = {};
+try { cfg = JSON.parse(localStorage.getItem(CFG_KEY) || '{}'); } catch(e) {}
+function saveCfg() { try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch(e) {} }
+const sgn = d => d === 0 ? '±0.0' : (d > 0 ? '+' : '−') + Math.abs(d).toFixed(1);
+function startVals() {
+  const ks = Object.keys(log).sort();
+  const first = ks.length ? log[ks[0]] : {};
+  return {date: cfg.date || ks[0] || null, w: cfg.w ?? first.w ?? null, f: cfg.f ?? first.f ?? null};
+}
+function dayCount(date) {
+  const sd = startVals().date; if (!sd) return null;
+  const n = dayNum(date) - dayNum(sd) + 1;
+  return n >= 1 ? n : null;
+}
 
 // ===== 状態 =====
 const $ = id => document.getElementById(id);
@@ -146,48 +170,45 @@ async function draw() {
   ctx.restore();
   $('picklabel').textContent = `イラスト ${idx+1} / ${COUNT}` + (im ? '' : '(未配置)');
 
-  // 左:数値パネル
-  const x = 64;
+  // 左:数値パネル(幅400)
+  const x = 36, S = startVals(), n = dayCount(date);
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = COL.acc; ctx.fillRect(x, 64, 56, 6);
-  ctx.fillStyle = COL.sub; ctx.font = `500 34px ${FONT}`;
-  ctx.fillText(fmtDate(date), x, 122);
-
-  const prev = prevRecord(date);
-  const block = (label, val, unit, y, diff) => {
-    ctx.fillStyle = COL.sub; ctx.font = `500 28px ${FONT}`; ctx.fillText(label, x, y);
-    ctx.fillStyle = COL.ink; ctx.font = `900 120px ${FONT}`;
+  ctx.fillStyle = COL.acc; ctx.fillRect(x, 48, 48, 6);
+  ctx.fillStyle = COL.sub; ctx.font = `500 26px ${FONT}`;
+  ctx.fillText(fmtDate(date), x, 96);
+  if (n !== null) {
+    ctx.fillStyle = COL.sub; ctx.font = `500 24px ${FONT}`; ctx.fillText('ダイエット', x, 140);
+    ctx.fillStyle = COL.acc; ctx.font = `900 76px ${FONT}`; ctx.fillText(String(n), x, 212);
+    const nw = ctx.measureText(String(n)).width;
+    ctx.font = `900 32px ${FONT}`; ctx.fillText('日目', x+nw+8, 212);
+  }
+  const block = (label, val, unit, y, start) => {
+    ctx.fillStyle = COL.sub; ctx.font = `500 24px ${FONT}`; ctx.fillText(label, x, y);
+    ctx.fillStyle = COL.ink; ctx.font = `900 84px ${FONT}`;
     const t = val === null ? '--' : val.toFixed(1);
-    ctx.fillText(t, x, y+108);
+    ctx.fillText(t, x, y+82);
     const tw = ctx.measureText(t).width;
-    ctx.font = `500 40px ${FONT}`; ctx.fillStyle = COL.sub; ctx.fillText(unit, x+tw+10, y+108);
-    if (diff !== null && diff !== undefined) {
-      const d = Math.round(diff*10)/10;
-      const s = d === 0 ? '±0.0' : (d > 0 ? '+' : '−') + Math.abs(d).toFixed(1);
-      ctx.font = `900 34px ${FONT}`;
+    ctx.font = `500 32px ${FONT}`; ctx.fillStyle = COL.sub; ctx.fillText(unit, x+tw+8, y+82);
+    if (val !== null && start !== null) {
+      const d = Math.round((val-start)*10)/10;
+      ctx.font = `900 28px ${FONT}`;
       ctx.fillStyle = d > 0 ? COL.up : d < 0 ? COL.down : COL.sub;
-      ctx.fillText(`前日比 ${s}`, x, y+158);
+      ctx.fillText(`開始比 ${sgn(d)}${unit}`, x, y+126);
     }
   };
-  const dw = (w !== null && prev && prev.w != null) ? w - prev.w : null;
-  const df = (f !== null && prev && prev.f != null) ? f - prev.f : null;
-  block('体重', w, 'kg', 168, dw);
-  block('体脂肪率', f, '%', 392, df);
-
-  if (prev && prev.date !== addDays(date,-1)) {
-    ctx.fillStyle = COL.sub; ctx.font = `500 22px ${FONT}`;
-    ctx.fillText(`※比較対象: ${prev.date.slice(5).replace('-','/')}`, x, H-28);
-  }
-  updateText(w, f, dw);
+  block('体重', w, 'kg', 285, S.w);
+  block('体脂肪率', f, '%', 465, S.f);
+  updateText(w, f, n, S);
 }
 function addDays(s, n) { const t = new Date((dayNum(s)+n)*86400000); return `${t.getUTCFullYear()}-${pad(t.getUTCMonth()+1)}-${pad(t.getUTCDate())}`; }
 
 let textTouched = false;
-function updateText(w, f, dw) {
+function updateText(w, f, n, S) {
   if (textTouched) return;
-  const parts = ['今日の記録'];
-  if (w !== null) parts.push(`体重 ${w.toFixed(1)}kg`);
-  if (f !== null) parts.push(`体脂肪率 ${f.toFixed(1)}%`);
+  const d = (v, st, u) => (v !== null && st != null) ? `(開始比 ${sgn(Math.round((v-st)*10)/10)}${u})` : '';
+  const parts = [n ? `ダイエット${n}日目` : '今日の記録'];
+  if (w !== null) parts.push(`体重 ${w.toFixed(1)}kg${d(w, S.w, 'kg')}`);
+  if (f !== null) parts.push(`体脂肪率 ${f.toFixed(1)}%${d(f, S.f, '%')}`);
   $('text').value = parts.join(' / ') + '\n#ダイエット #体重記録';
 }
 
@@ -202,6 +223,11 @@ function loadDay() {
 $('date').addEventListener('change', loadDay);
 ['w','f'].forEach(id => $(id).addEventListener('input', draw));
 $('text').addEventListener('input', () => textTouched = true);
+['sdate','sw','sf'].forEach(id => $(id).addEventListener('input', () => {
+  cfg = {date: $('sdate').value || null, w: num($('sw').value), f: num($('sf').value)};
+  saveCfg(); textTouched = false; draw();
+}));
+function fillCfg() { $('sdate').value = cfg.date || ''; $('sw').value = cfg.w ?? ''; $('sf').value = cfg.f ?? ''; }
 $('prev').onclick = () => { offset--; draw(); };
 $('next').onclick = () => { offset++; draw(); };
 $('save').onclick = () => {
@@ -240,20 +266,22 @@ $('dl').onclick = async () => { await draw(); download(await toBlob()); say('画
 
 // ===== バックアップ =====
 $('exp').onclick = () => {
-  const b = new Blob([JSON.stringify(log, null, 1)], {type:'application/json'});
+  const b = new Blob([JSON.stringify({log, settings: cfg}, null, 1)], {type:'application/json'});
   const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'bodylog.json'; a.click();
 };
 $('imp').onclick = () => $('file').click();
 $('file').onchange = async e => {
   try {
     const obj = JSON.parse(await e.target.files[0].text());
-    Object.assign(log, obj); save(); loadDay(); say('履歴を読み込みました');
+    if (obj.log) { Object.assign(log, obj.log); cfg = obj.settings || cfg; } else { Object.assign(log, obj); }
+    save(); saveCfg(); fillCfg(); loadDay(); say('履歴を読み込みました');
   } catch(err) { say('読み込めませんでした。書き出したJSONを選んでください'); }
   e.target.value = '';
 };
 
 // ===== 起動 =====
 $('date').value = todayStr();
+fillCfg();
 loadDay();
 </script>
 </body>
