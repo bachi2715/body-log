@@ -89,12 +89,12 @@ const COUNT = 30;                       // イラスト枚数(illustrations/01�
 const EXTS = ['webp','png','jpg'];      // 探す拡張子
 const W = 1200, H = 675, PANEL = 400;   // 左パネル幅=400、右イラスト=800x675(1:2)
 const FONT = '"Zen Maru Gothic", "Hiragino Maru Gothic ProN", sans-serif';
-const COL = {bg:'#121828', ink:'#ffffff', sub:'#9aa3b5', acc:'#58eabd', up:'#ff8f5e', down:'#58eabd'};
+const COL = {bg:'#121828', ink:'#ffffff', sub:'#a9b1c1', acc:'#58eabd', up:'#ff8f5e', down:'#58eabd'};
 const KEY = 'bodylog.v1', CFG_KEY = 'bodylog.cfg.v1';
 let cfg = {};
 try { cfg = JSON.parse(localStorage.getItem(CFG_KEY) || '{}'); } catch(e) {}
 function saveCfg() { try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch(e) {} }
-const sgn = d => d === 0 ? '±0.0' : (d > 0 ? '+' : '−') + Math.abs(d).toFixed(1);
+const sgn = d => d === 0 ? '±0.0' : (d > 0 ? '+' : '-') + Math.abs(d).toFixed(1);
 function startVals() {
   const ks = Object.keys(log).sort();
   const first = ks.length ? log[ks[0]] : {};
@@ -120,7 +120,7 @@ const dayNum = s => { const [y,m,d] = s.split('-').map(Number); return Math.floo
 const baseIndex = s => ((dayNum(s) % COUNT) + COUNT) % COUNT;
 const curIndex = () => (baseIndex($('date').value) + offset + COUNT*100) % COUNT;
 const num = v => (v === '' || isNaN(parseFloat(v))) ? null : parseFloat(v);
-const fmtDate = s => { const [y,m,d] = s.split('-').map(Number); const w = '日月火水木金土'[new Date(y,m-1,d).getDay()]; return `${y}.${pad(m)}.${pad(d)} (${w})`; };
+const fmtDate = s => { const [y,m,d] = s.split('-').map(Number); const w = '日月火水木金土'[new Date(y,m-1,d).getDay()]; return `${y}.${pad(m)}.${pad(d)}(${w})`; };
 
 function save() { try { localStorage.setItem(KEY, JSON.stringify(log)); } catch(e) {} }
 function prevRecord(date) {
@@ -176,33 +176,30 @@ async function draw() {
   // 左:数値パネル(幅400)
   const x = 36, S = startVals(), n = dayCount(date);
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = COL.ink; ctx.font = `500 26px ${FONT}`;
-  ctx.fillText(fmtDate(date), x, 96);
-  if (n !== null) {
-    ctx.fillStyle = COL.ink; ctx.font = `500 24px ${FONT}`; ctx.fillText('ダイエット', x, 140);
-    ctx.fillStyle = COL.acc; ctx.font = `900 76px ${FONT}`; ctx.fillText(String(n), x, 212);
-    const nw = ctx.measureText(String(n)).width;
-    ctx.fillStyle = COL.ink; ctx.font = `900 32px ${FONT}`; ctx.fillText('日目', x+nw+8, 212);
-  }
-  const block = (label, val, unit, y, start) => {
-    ctx.fillStyle = COL.sub; ctx.font = `500 24px ${FONT}`; ctx.fillText(label, x, y);
-    ctx.fillStyle = COL.acc; ctx.font = `900 84px ${FONT}`;
-    const t = val === null ? '--' : val.toFixed(1);
-    ctx.fillText(t, x, y+82);
-    const tw = ctx.measureText(t).width;
-    ctx.font = `500 32px ${FONT}`; ctx.fillStyle = COL.ink; ctx.fillText(unit, x+tw+8, y+82);
-    if (val !== null && start !== null) {
-      const d = Math.round((val-start)*10)/10;
-      ctx.font = `900 28px ${FONT}`;
-      let cx = x;
-      const part = (t, c) => { ctx.fillStyle = c; ctx.fillText(t, cx, y+126); cx += ctx.measureText(t).width; };
-      part('開始比 ', COL.ink);
-      part(sgn(d), d > 0 ? COL.up : COL.acc);
-      part(unit, COL.ink);
+  // 順に描く部品(text, color)を横に並べる
+  const line = (parts, y, font) => {
+    let cx = x;
+    for (const [t, c, fnt] of parts) {
+      ctx.font = fnt || font; ctx.fillStyle = c;
+      ctx.fillText(t, cx, y); cx += ctx.measureText(t).width;
     }
   };
-  block('体重', w, 'kg', 285, S.w);
-  block('体脂肪率', f, '%', 465, S.f);
+  line([[fmtDate(date), COL.ink]], 96, `500 26px ${FONT}`);
+  if (n !== null) {
+    line([['ダイエット', COL.ink]], 140, `500 24px ${FONT}`);
+    line([[String(n), COL.ink, `900 76px ${FONT}`], [' 日目', COL.ink, `900 32px ${FONT}`]], 212, '');
+  }
+  const block = (label, val, unit, unitColor, y, start, dUnit) => {
+    line([[label, COL.ink]], y, `500 24px ${FONT}`);
+    const t = val === null ? '--' : val.toFixed(1);
+    line([[t, COL.ink, `900 84px ${FONT}`], [unit, unitColor, `500 32px ${FONT}`]], y+82, '');
+    if (val !== null && start !== null) {
+      const d = Math.round((val-start)*10)/10;
+      line([['（開始比 ', COL.sub], [sgn(d) + dUnit, d > 0 ? COL.up : COL.acc], ['）', COL.sub]], y+126, `500 28px ${FONT}`);
+    }
+  };
+  block('体重', w, 'kg', COL.ink, 285, S.w, 'kg');
+  block('体脂肪', f, '%', COL.sub, 465, S.f, '%');
   updateText(w, f, n, S);
 }
 function addDays(s, n) { const t = new Date((dayNum(s)+n)*86400000); return `${t.getUTCFullYear()}-${pad(t.getUTCMonth()+1)}-${pad(t.getUTCDate())}`; }
