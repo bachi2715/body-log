@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>今日の記録</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;900&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef3f2;--panel:#fff;--ink:#1f2d2b;--sub:#5b6b68;--acc:#2f7d6d;--line:#cfdad8}
+@media(prefers-color-scheme:dark){:root{--bg:#142120;--panel:#1c2e2c;--ink:#e8f1ef;--sub:#9db3af;--acc:#6cc4b0;--line:#2f4643}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Zen Maru Gothic",system-ui,sans-serif}
+main{max-width:560px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:4px 0 12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.row{display:flex;gap:10px}.row>*{flex:1;min-width:0}
+label{display:block;font-size:13px;color:var(--sub);margin-bottom:2px}
+input,textarea{width:100%;font:inherit;font-size:18px;padding:10px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--ink)}
+textarea{font-size:15px;resize:vertical}
+button{font:inherit;font-weight:900;border:0;border-radius:12px;padding:13px;background:var(--acc);color:#fff;width:100%;cursor:pointer}
+button.sub{background:transparent;color:var(--ink);border:1px solid var(--line);font-weight:500}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+canvas{width:100%;height:auto;border-radius:10px;display:block;border:1px solid var(--line)}
+.pick{display:flex;align-items:center;gap:8px;margin-top:10px}.pick span{flex:1;text-align:center;color:var(--sub);font-size:14px}
+.pick button{width:auto;padding:8px 16px}
+.stack{display:grid;gap:8px;margin-top:10px}
+small{color:var(--sub)}
+#msg{min-height:1.4em;font-size:14px;color:var(--acc)}
+</style>
+</head>
+<body>
+<main>
+<h1>今日の記録</h1>
+
+<section class="card">
+  <div class="row">
+    <div><label for="date">日付</label><input id="date" type="date"></div>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <div><label for="w">体重 (kg)</label><input id="w" type="number" inputmode="decimal" step="0.1" placeholder="60.0"></div>
+    <div><label for="f">体脂肪率 (%)</label><input id="f" type="number" inputmode="decimal" step="0.1" placeholder="20.0"></div>
+  </div>
+  <div class="stack"><button id="save" class="sub">この日の記録を保存</button></div>
+</section>
+
+<section class="card">
+  <canvas id="cv" width="1200" height="675"></canvas>
+  <div class="pick">
+    <button class="sub" id="prev" aria-label="前のイラスト">‹</button>
+    <span id="picklabel"></span>
+    <button class="sub" id="next" aria-label="次のイラスト">›</button>
+  </div>
+</section>
+
+<section class="card">
+  <label for="text">投稿テキスト</label>
+  <textarea id="text" rows="3"></textarea>
+  <div class="stack">
+    <button id="share">Xに投稿する(共有)</button>
+    <button id="dl" class="sub">画像を保存</button>
+  </div>
+  <p id="msg" role="status"></p>
+</section>
+
+<section class="card">
+  <small>履歴の保管はこの端末のブラウザ内のみです。機種変更やブラウザ設定の消去に備えてバックアップを。</small>
+  <div class="row stack">
+    <button class="sub" id="exp">履歴を書き出し</button>
+    <button class="sub" id="imp">履歴を読み込み</button>
+  </div>
+  <input id="file" type="file" accept="application/json" hidden>
+</section>
+</main>
+
+<script>
+// ===== 設定 =====
+const COUNT = 30;                       // イラスト枚数(illustrations/01〜30)
+const EXTS = ['webp','png','jpg'];      // 探す拡張子
+const W = 1200, H = 675, PANEL = 600;   // 左パネル幅=600、右イラスト=600x675
+const FONT = '"Zen Maru Gothic", "Hiragino Maru Gothic ProN", sans-serif';
+const COL = {bg:'#f3f8f6', ink:'#1f2d2b', sub:'#5b6b68', acc:'#2f7d6d', up:'#c0562f', down:'#2f7d6d'};
+const KEY = 'bodylog.v1';
+
+// ===== 状態 =====
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d');
+let log = {};
+try { log = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch(e) {}
+let offset = 0;                         // 日替わりからのずらし量
+const imgCache = {};
+
+const pad = n => String(n).padStart(2,'0');
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; };
+const dayNum = s => { const [y,m,d] = s.split('-').map(Number); return Math.floor(Date.UTC(y,m-1,d)/86400000); };
+const baseIndex = s => ((dayNum(s) % COUNT) + COUNT) % COUNT;
+const curIndex = () => (baseIndex($('date').value) + offset + COUNT*100) % COUNT;
+const num = v => (v === '' || isNaN(parseFloat(v))) ? null : parseFloat(v);
+const fmtDate = s => { const [y,m,d] = s.split('-').map(Number); const w = '日月火水木金土'[new Date(y,m-1,d).getDay()]; return `${y}.${pad(m)}.${pad(d)} (${w})`; };
+
+function save() { try { localStorage.setItem(KEY, JSON.stringify(log)); } catch(e) {} }
+function prevRecord(date) {
+  const ks = Object.keys(log).filter(k => k < date).sort();
+  return ks.length ? {date: ks[ks.length-1], ...log[ks[ks.length-1]]} : null;
+}
+
+// ===== イラスト読み込み(無ければNullを返す) =====
+function loadImg(src) {
+  return new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
+}
+async function getIllust(idx) {
+  if (idx in imgCache) return imgCache[idx];
+  const name = pad(idx+1);
+  for (const ext of EXTS) {
+    const im = await loadImg(`illustrations/${name}.${ext}`);
+    if (im) return (imgCache[idx] = im);
+  }
+  return (imgCache[idx] = null);
+}
+
+// ===== 描画 =====
+async function draw() {
+  const date = $('date').value || todayStr();
+  const w = num($('w').value), f = num($('f').value);
+  try { await document.fonts.load(`900 40px "Zen Maru Gothic"`); await document.fonts.load(`500 40px "Zen Maru Gothic"`); } catch(e) {}
+
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle = COL.bg; ctx.fillRect(0,0,W,H);
+
+  // 右:イラスト(cover)
+  const idx = curIndex();
+  const im = await getIllust(idx);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(PANEL,0,W-PANEL,H); ctx.clip();
+  if (im) {
+    const s = Math.max((W-PANEL)/im.width, H/im.height);
+    const dw = im.width*s, dh = im.height*s;
+    ctx.drawImage(im, PANEL+(W-PANEL-dw)/2, (H-dh)/2, dw, dh);
+  } else {
+    const g = ctx.createLinearGradient(PANEL,0,W,H);
+    g.addColorStop(0,'#b7dcd2'); g.addColorStop(1,'#e9d8c4');
+    ctx.fillStyle = g; ctx.fillRect(PANEL,0,W-PANEL,H);
+    ctx.fillStyle = 'rgba(31,45,43,.45)'; ctx.font = `500 28px ${FONT}`; ctx.textAlign = 'center';
+    ctx.fillText(`illustrations/${pad(idx+1)}.webp`, PANEL+(W-PANEL)/2, H/2);
+  }
+  ctx.restore();
+  $('picklabel').textContent = `イラスト ${idx+1} / ${COUNT}` + (im ? '' : '(未配置)');
+
+  // 左:数値パネル
+  const x = 64;
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = COL.acc; ctx.fillRect(x, 64, 56, 6);
+  ctx.fillStyle = COL.sub; ctx.font = `500 34px ${FONT}`;
+  ctx.fillText(fmtDate(date), x, 122);
+
+  const prev = prevRecord(date);
+  const block = (label, val, unit, y, diff) => {
+    ctx.fillStyle = COL.sub; ctx.font = `500 28px ${FONT}`; ctx.fillText(label, x, y);
+    ctx.fillStyle = COL.ink; ctx.font = `900 120px ${FONT}`;
+    const t = val === null ? '--' : val.toFixed(1);
+    ctx.fillText(t, x, y+108);
+    const tw = ctx.measureText(t).width;
+    ctx.font = `500 40px ${FONT}`; ctx.fillStyle = COL.sub; ctx.fillText(unit, x+tw+10, y+108);
+    if (diff !== null && diff !== undefined) {
+      const d = Math.round(diff*10)/10;
+      const s = d === 0 ? '±0.0' : (d > 0 ? '+' : '−') + Math.abs(d).toFixed(1);
+      ctx.font = `900 34px ${FONT}`;
+      ctx.fillStyle = d > 0 ? COL.up : d < 0 ? COL.down : COL.sub;
+      ctx.fillText(`前日比 ${s}`, x, y+158);
+    }
+  };
+  const dw = (w !== null && prev && prev.w != null) ? w - prev.w : null;
+  const df = (f !== null && prev && prev.f != null) ? f - prev.f : null;
+  block('体重', w, 'kg', 168, dw);
+  block('体脂肪率', f, '%', 392, df);
+
+  if (prev && prev.date !== addDays(date,-1)) {
+    ctx.fillStyle = COL.sub; ctx.font = `500 22px ${FONT}`;
+    ctx.fillText(`※比較対象: ${prev.date.slice(5).replace('-','/')}`, x, H-28);
+  }
+  updateText(w, f, dw);
+}
+function addDays(s, n) { const t = new Date((dayNum(s)+n)*86400000); return `${t.getUTCFullYear()}-${pad(t.getUTCMonth()+1)}-${pad(t.getUTCDate())}`; }
+
+let textTouched = false;
+function updateText(w, f, dw) {
+  if (textTouched) return;
+  const parts = ['今日の記録'];
+  if (w !== null) parts.push(`体重 ${w.toFixed(1)}kg`);
+  if (f !== null) parts.push(`体脂肪率 ${f.toFixed(1)}%`);
+  $('text').value = parts.join(' / ') + '\n#ダイエット #体重記録';
+}
+
+// ===== 入力イベント =====
+function loadDay() {
+  const r = log[$('date').value];
+  $('w').value = r && r.w != null ? r.w : '';
+  $('f').value = r && r.f != null ? r.f : '';
+  offset = 0; textTouched = false;
+  draw();
+}
+$('date').addEventListener('change', loadDay);
+['w','f'].forEach(id => $(id).addEventListener('input', draw));
+$('text').addEventListener('input', () => textTouched = true);
+$('prev').onclick = () => { offset--; draw(); };
+$('next').onclick = () => { offset++; draw(); };
+$('save').onclick = () => {
+  const d = $('date').value, w = num($('w').value), f = num($('f').value);
+  if (w === null && f === null) return say('体重か体脂肪率を入力してください');
+  log[d] = {w, f}; save(); say(`${d} の記録を保存しました`); draw();
+};
+
+// ===== 共有・保存 =====
+const toBlob = () => new Promise(r => cv.toBlob(r, 'image/png'));
+function say(t) { $('msg').textContent = t; }
+$('share').onclick = async () => {
+  await draw();
+  const blob = await toBlob();
+  const file = new File([blob], `record-${$('date').value}.png`, {type:'image/png'});
+  const text = $('text').value;
+  // 保存も同時に行う
+  if (!$('w').value && !$('f').value) return say('数値を入力してください');
+  log[$('date').value] = {w: num($('w').value), f: num($('f').value)}; save();
+  if (navigator.canShare && navigator.canShare({files:[file]})) {
+    try { await navigator.share({files:[file], text}); say('共有シートからXを選んでください'); }
+    catch(e) { if (e.name !== 'AbortError') say('共有に失敗しました。「画像を保存」をお試しください'); }
+  } else {
+    download(blob);
+    window.open('https://twitter.com/intent/tweet?text=' + encodeURIComponent(text), '_blank');
+    say('この環境では画像を直接共有できないため、保存した画像をXで添付してください');
+  }
+};
+function download(blob) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = `record-${$('date').value}.png`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+$('dl').onclick = async () => { await draw(); download(await toBlob()); say('画像を保存しました'); };
+
+// ===== バックアップ =====
+$('exp').onclick = () => {
+  const b = new Blob([JSON.stringify(log, null, 1)], {type:'application/json'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'bodylog.json'; a.click();
+};
+$('imp').onclick = () => $('file').click();
+$('file').onchange = async e => {
+  try {
+    const obj = JSON.parse(await e.target.files[0].text());
+    Object.assign(log, obj); save(); loadDay(); say('履歴を読み込みました');
+  } catch(err) { say('読み込めませんでした。書き出したJSONを選んでください'); }
+  e.target.value = '';
+};
+
+// ===== 起動 =====
+$('date').value = todayStr();
+loadDay();
+</script>
+</body>
+</html>
