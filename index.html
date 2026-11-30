@@ -25,8 +25,7 @@ canvas{width:100%;height:auto;border-radius:10px;display:block;border:1px solid 
 .pick{display:flex;align-items:center;gap:8px;margin-top:10px}.pick span{flex:1;text-align:center;color:var(--sub);font-size:14px}
 .pick button{width:auto;padding:8px 16px}
 .stack{display:grid;gap:8px;margin-top:10px}
-small{color:var(--sub)}
-#msg{min-height:1.4em;font-size:14px;color:var(--acc)}
+#msg{min-height:1.4em;font-size:14px;color:var(--acc);margin:8px 0 0}
 </style>
 </head>
 <body>
@@ -38,20 +37,9 @@ small{color:var(--sub)}
     <div><label for="date">日付</label><input id="date" type="date"></div>
   </div>
   <div class="row" style="margin-top:10px">
-    <div><label for="w">体重 (kg)</label><input id="w" type="number" inputmode="decimal" step="0.1" placeholder="60.0"></div>
-    <div><label for="f">体脂肪率 (%)</label><input id="f" type="number" inputmode="decimal" step="0.1" placeholder="20.0"></div>
+    <div><label for="w">体重 (kg)</label><input id="w" type="number" inputmode="decimal" step="0.1" placeholder="86.0"></div>
+    <div><label for="f">体脂肪率 (%)</label><input id="f" type="number" inputmode="decimal" step="0.1" placeholder="30.0"></div>
   </div>
-  <div class="stack"><button id="save" class="sub">この日の記録を保存</button></div>
-</section>
-
-<section class="card">
-  <label for="sdate">ダイエット開始日</label>
-  <input id="sdate" type="date">
-  <div class="row" style="margin-top:10px">
-    <div><label for="sw">開始時の体重 (kg)</label><input id="sw" type="number" inputmode="decimal" step="0.1"></div>
-    <div><label for="sf">開始時の体脂肪率 (%)</label><input id="sf" type="number" inputmode="decimal" step="0.1"></div>
-  </div>
-  <small>空欄の場合は、最初に保存した記録を開始値として使います。</small>
 </section>
 
 <section class="card">
@@ -65,70 +53,61 @@ small{color:var(--sub)}
 
 <section class="card">
   <label for="text">投稿テキスト</label>
-  <textarea id="text" rows="3"></textarea>
+  <textarea id="text" rows="5"></textarea>
   <div class="stack">
     <button id="share">Xに投稿する(共有)</button>
     <button id="dl" class="sub">画像を保存</button>
   </div>
   <p id="msg" role="status"></p>
 </section>
-
-<section class="card">
-  <small>履歴の保管はこの端末のブラウザ内のみです。機種変更やブラウザ設定の消去に備えてバックアップを。</small>
-  <div class="row stack">
-    <button class="sub" id="exp">履歴を書き出し</button>
-    <button class="sub" id="imp">履歴を読み込み</button>
-  </div>
-  <input id="file" type="file" accept="application/json" hidden>
-</section>
 </main>
 
 <script>
-// ===== 設定 =====
-const COUNT = 30;                       // イラスト枚数(illustrations/01〜30)
+// ===== 開始値設定（ここを書き換えると全端末で共通になります） =====
+const START = {
+  date: '2026-12-01', // ダイエット開始日 (YYYY-MM-DD)
+  w: 86.0,            // 開始時の体重 (kg)
+  f: 30.0             // 開始時の体脂肪率 (%)
+};
+
+// ===== 画像・デザイン設定 =====
+const COUNT = 31;                       // イラスト枚数(illustrations/01〜31)
 const EXTS = ['webp','png','jpg'];      // 探す拡張子
-const W = 1200, H = 675, PANEL = 400;   // 左パネル幅=400、右イラスト=800x675(1:2)
+const W = 1200, H = 675, PANEL = 400;   // 左パネル幅=400、右イラスト=800x675
 const FONT = '"Zen Maru Gothic", "Hiragino Maru Gothic ProN", sans-serif';
 const COL = {bg:'#121828', ink:'#ffffff', sub:'#a9b1c1', acc:'#58eabd', up:'#ff8f5e', down:'#58eabd'};
-const KEY = 'bodylog.v1', CFG_KEY = 'bodylog.cfg.v1';
-let cfg = {};
-try { cfg = JSON.parse(localStorage.getItem(CFG_KEY) || '{}'); } catch(e) {}
-function saveCfg() { try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch(e) {} }
-const sgn = d => d === 0 ? '±0.0' : (d > 0 ? '+' : '-') + Math.abs(d).toFixed(1);
-function startVals() {
-  const ks = Object.keys(log).sort();
-  const first = ks.length ? log[ks[0]] : {};
-  return {date: cfg.date || ks[0] || null, w: cfg.w ?? first.w ?? null, f: cfg.f ?? first.f ?? null};
-}
-function dayCount(date) {
-  const sd = startVals().date; if (!sd) return null;
-  const n = dayNum(date) - dayNum(sd) + 1;
-  return n >= 1 ? n : null;
-}
 
-// ===== 状態 =====
+// ===== ユーティリティ =====
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
-let log = {};
-try { log = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch(e) {}
-let offset = 0;                         // 日替わりからのずらし量
+let offset = 0;
 const imgCache = {};
 
 const pad = n => String(n).padStart(2,'0');
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; };
 const dayNum = s => { const [y,m,d] = s.split('-').map(Number); return Math.floor(Date.UTC(y,m-1,d)/86400000); };
-const baseIndex = s => ((dayNum(s) % COUNT) + COUNT) % COUNT;
-const curIndex = () => (baseIndex($('date').value) + offset + COUNT*100) % COUNT;
+// 日付に応じた0〜(COUNT-1)のインデックスを返す（例: 1日→0(01番目)、31日→30(31番目)）
+const baseIndex = s => {
+  const d = Number(s.split('-')[2]) || 1;
+  return (((d - 1) % COUNT) + COUNT) % COUNT;
+};
+const curIndex = () => (baseIndex($('date').value || todayStr()) + offset + COUNT*100) % COUNT;
 const num = v => (v === '' || isNaN(parseFloat(v))) ? null : parseFloat(v);
-const fmtDate = s => { const [y,m,d] = s.split('-').map(Number); const w = '日月火水木金土'[new Date(y,m-1,d).getDay()]; return `${y}.${pad(m)}.${pad(d)}(${w})`; };
+const sgn = d => d === 0 ? '±0.0' : (d > 0 ? '+' : '-') + Math.abs(d).toFixed(1);
+const diffColor = d => d === 0 ? COL.ink : (d > 0 ? COL.up : COL.acc);
+const fmtDate = s => {
+  const [y,m,d] = s.split('-').map(Number);
+  const w = '日月火水木金土'[new Date(y,m-1,d).getDay()];
+  return `${y}.${pad(m)}.${pad(d)}(${w})`;
+};
 
-function save() { try { localStorage.setItem(KEY, JSON.stringify(log)); } catch(e) {} }
-function prevRecord(date) {
-  const ks = Object.keys(log).filter(k => k < date).sort();
-  return ks.length ? {date: ks[ks.length-1], ...log[ks[ks.length-1]]} : null;
+function dayCount(date) {
+  if (!START.date) return null;
+  const n = dayNum(date) - dayNum(START.date) + 1;
+  return n >= 1 ? n : null;
 }
 
-// ===== イラスト読み込み(無ければNullを返す) =====
+// ===== イラスト読み込み =====
 function loadImg(src) {
   return new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
 }
@@ -146,10 +125,14 @@ async function getIllust(idx) {
 async function draw() {
   const date = $('date').value || todayStr();
   const w = num($('w').value), f = num($('f').value);
-  try { await document.fonts.load(`900 40px "Zen Maru Gothic"`); await document.fonts.load(`500 40px "Zen Maru Gothic"`); } catch(e) {}
+  try {
+    await document.fonts.load(`900 40px "Zen Maru Gothic"`);
+    await document.fonts.load(`500 40px "Zen Maru Gothic"`);
+  } catch(e) {}
 
   ctx.clearRect(0,0,W,H);
-  ctx.fillStyle = COL.bg; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle = COL.bg;
+  ctx.fillRect(0,0,W,H);
 
   // 右:イラスト(cover)
   const idx = curIndex();
@@ -171,12 +154,12 @@ async function draw() {
   $('picklabel').textContent = `イラスト ${idx+1} / ${COUNT}` + (im ? '' : '(未配置)');
 
   // 境界のアクセントライン
-  ctx.fillStyle = COL.acc; ctx.fillRect(PANEL-3, 0, 6, H);
+  ctx.fillStyle = COL.acc;
+  ctx.fillRect(PANEL-3, 0, 6, H);
 
   // 左:数値パネル(幅400)
-  const x = 36, S = startVals(), n = dayCount(date);
+  const x = 36, n = dayCount(date);
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-  // 順に描く部品(text, color)を横に並べる
   const line = (parts, y, font) => {
     let cx = x;
     for (const [t, c, fnt] of parts) {
@@ -184,107 +167,91 @@ async function draw() {
       ctx.fillText(t, cx, y); cx += ctx.measureText(t).width;
     }
   };
+
   line([[fmtDate(date), COL.ink]], 96, `500 26px ${FONT}`);
   if (n !== null) {
     line([['ダイエット', COL.ink]], 140, `500 24px ${FONT}`);
     line([[String(n), COL.ink, `900 76px ${FONT}`], [' 日目', COL.ink, `900 32px ${FONT}`]], 212, '');
   }
-  const block = (label, val, unit, unitColor, y, start, dUnit) => {
+
+  const block = (label, val, unit, unitColor, y, startVal, dUnit) => {
     line([[label, COL.ink]], y, `500 24px ${FONT}`);
     const t = val === null ? '--' : val.toFixed(1);
     line([[t, COL.ink, `900 84px ${FONT}`], [unit, unitColor, `500 32px ${FONT}`]], y+82, '');
-    if (val !== null && start !== null) {
-      const d = Math.round((val-start)*10)/10;
-      line([['（開始比 ', COL.sub], [sgn(d) + dUnit, d > 0 ? COL.up : COL.acc], ['）', COL.sub]], y+126, `500 28px ${FONT}`);
+    if (val !== null && startVal !== null) {
+      const d = Math.round((val - startVal) * 10) / 10;
+      line([['（開始比 ', COL.sub], [sgn(d) + dUnit, diffColor(d)], ['）', COL.sub]], y+126, `500 28px ${FONT}`);
     }
   };
-  block('体重', w, 'kg', COL.ink, 285, S.w, 'kg');
-  block('体脂肪', f, '%', COL.sub, 465, S.f, '%');
-  updateText(w, f, n, S);
+
+  block('体重', w, 'kg', COL.ink, 285, START.w, 'kg');
+  block('体脂肪', f, '%', COL.sub, 465, START.f, '%');
+  updateText(w, f, n);
 }
-function addDays(s, n) { const t = new Date((dayNum(s)+n)*86400000); return `${t.getUTCFullYear()}-${pad(t.getUTCMonth()+1)}-${pad(t.getUTCDate())}`; }
 
 let textTouched = false;
-function updateText(w, f, n, S) {
+function updateText(w, f, n) {
   if (textTouched) return;
-  const d = (v, st, u) => (v !== null && st != null) ? `(開始比 ${sgn(Math.round((v-st)*10)/10)}${u})` : '';
-  const parts = [n ? `ダイエット${n}日目` : '今日の記録'];
-  if (w !== null) parts.push(`体重 ${w.toFixed(1)}kg${d(w, S.w, 'kg')}`);
-  if (f !== null) parts.push(`体脂肪率 ${f.toFixed(1)}%${d(f, S.f, '%')}`);
-  $('text').value = parts.join(' / ') + '\n#ダイエット #体重記録';
+  const diff = (v, st, u) => (v !== null && st != null)
+    ? `（開始比 ${sgn(Math.round((v - st) * 10) / 10)}${u}）`
+    : '';
+  const lines = [];
+  if (n !== null) lines.push(`ダイエット ${n}日目`);
+  if (w !== null) lines.push(`体重 ${w.toFixed(1)}kg${diff(w, START.w, 'kg')}`);
+  if (f !== null) lines.push(`体脂肪率 ${f.toFixed(1)}%${diff(f, START.f, '%')}`);
+  lines.push('#ダイエット記録');
+  $('text').value = lines.join('\n');
 }
 
-// ===== 入力イベント =====
-function loadDay() {
-  const r = log[$('date').value];
-  $('w').value = r && r.w != null ? r.w : '';
-  $('f').value = r && r.f != null ? r.f : '';
-  offset = 0; textTouched = false;
-  draw();
-}
-$('date').addEventListener('change', loadDay);
+// ===== イベント =====
+$('date').addEventListener('change', () => { offset = 0; textTouched = false; draw(); });
 ['w','f'].forEach(id => $(id).addEventListener('input', draw));
 $('text').addEventListener('input', () => textTouched = true);
-['sdate','sw','sf'].forEach(id => $(id).addEventListener('input', () => {
-  cfg = {date: $('sdate').value || null, w: num($('sw').value), f: num($('sf').value)};
-  saveCfg(); textTouched = false; draw();
-}));
-function fillCfg() { $('sdate').value = cfg.date || ''; $('sw').value = cfg.w ?? ''; $('sf').value = cfg.f ?? ''; }
 $('prev').onclick = () => { offset--; draw(); };
 $('next').onclick = () => { offset++; draw(); };
-$('save').onclick = () => {
-  const d = $('date').value, w = num($('w').value), f = num($('f').value);
-  if (w === null && f === null) return say('体重か体脂肪率を入力してください');
-  log[d] = {w, f}; save(); say(`${d} の記録を保存しました`); draw();
-};
 
 // ===== 共有・保存 =====
 const toBlob = () => new Promise(r => cv.toBlob(r, 'image/png'));
 function say(t) { $('msg').textContent = t; }
+
+function download(blob) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `record-${$('date').value || todayStr()}.png`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
 $('share').onclick = async () => {
   await draw();
   const blob = await toBlob();
-  const file = new File([blob], `record-${$('date').value}.png`, {type:'image/png'});
+  const file = new File([blob], `record-${$('date').value || todayStr()}.png`, {type:'image/png'});
   const text = $('text').value;
-  // 保存も同時に行う
-  if (!$('w').value && !$('f').value) return say('数値を入力してください');
-  log[$('date').value] = {w: num($('w').value), f: num($('f').value)}; save();
   if (navigator.canShare && navigator.canShare({files:[file]})) {
-    try { await navigator.share({files:[file], text}); say('共有シートからXを選んでください'); }
-    catch(e) { if (e.name !== 'AbortError') say('共有に失敗しました。「画像を保存」をお試しください'); }
+    try {
+      await navigator.share({files:[file], text});
+      say('共有シートからXを選んでください');
+    } catch(e) {
+      if (e.name !== 'AbortError') say('共有に失敗しました。「画像を保存」をお試しください');
+    }
   } else {
     download(blob);
     window.open('https://twitter.com/intent/tweet?text=' + encodeURIComponent(text), '_blank');
     say('この環境では画像を直接共有できないため、保存した画像をXで添付してください');
   }
 };
-function download(blob) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = `record-${$('date').value}.png`;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-}
-$('dl').onclick = async () => { await draw(); download(await toBlob()); say('画像を保存しました'); };
 
-// ===== バックアップ =====
-$('exp').onclick = () => {
-  const b = new Blob([JSON.stringify({log, settings: cfg}, null, 1)], {type:'application/json'});
-  const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'bodylog.json'; a.click();
-};
-$('imp').onclick = () => $('file').click();
-$('file').onchange = async e => {
-  try {
-    const obj = JSON.parse(await e.target.files[0].text());
-    if (obj.log) { Object.assign(log, obj.log); cfg = obj.settings || cfg; } else { Object.assign(log, obj); }
-    save(); saveCfg(); fillCfg(); loadDay(); say('履歴を読み込みました');
-  } catch(err) { say('読み込めませんでした。書き出したJSONを選んでください'); }
-  e.target.value = '';
+$('dl').onclick = async () => {
+  await draw();
+  download(await toBlob());
+  say('画像を保存しました');
 };
 
 // ===== 起動 =====
 $('date').value = todayStr();
-fillCfg();
-loadDay();
+$('w').value = START.w.toFixed(1);
+$('f').value = START.f.toFixed(1);
+draw();
 </script>
 </body>
 </html>
