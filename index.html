@@ -89,7 +89,7 @@ const COUNT = 30;                       // イラスト枚数(illustrations/01�
 const EXTS = ['webp','png','jpg'];      // 探す拡張子
 const W = 1200, H = 675, PANEL = 400;   // 左パネル幅=400、右イラスト=800x675(1:2)
 const FONT = '"Zen Maru Gothic", "Hiragino Maru Gothic ProN", sans-serif';
-const COL = {bg:'#f3f8f6', ink:'#1f2d2b', sub:'#5b6b68', acc:'#2f7d6d', up:'#c0562f', down:'#2f7d6d'};
+const COL = {bg:'#121828', ink:'#ffffff', sub:'#9aa3b5', acc:'#58eabd', up:'#ff8f5e', down:'#58eabd'};
 const KEY = 'bodylog.v1', CFG_KEY = 'bodylog.cfg.v1';
 let cfg = {};
 try { cfg = JSON.parse(localStorage.getItem(CFG_KEY) || '{}'); } catch(e) {}
@@ -170,30 +170,35 @@ async function draw() {
   ctx.restore();
   $('picklabel').textContent = `イラスト ${idx+1} / ${COUNT}` + (im ? '' : '(未配置)');
 
+  // 境界のアクセントライン
+  ctx.fillStyle = COL.acc; ctx.fillRect(PANEL-3, 0, 6, H);
+
   // 左:数値パネル(幅400)
   const x = 36, S = startVals(), n = dayCount(date);
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = COL.acc; ctx.fillRect(x, 48, 48, 6);
-  ctx.fillStyle = COL.sub; ctx.font = `500 26px ${FONT}`;
+  ctx.fillStyle = COL.ink; ctx.font = `500 26px ${FONT}`;
   ctx.fillText(fmtDate(date), x, 96);
   if (n !== null) {
-    ctx.fillStyle = COL.sub; ctx.font = `500 24px ${FONT}`; ctx.fillText('ダイエット', x, 140);
+    ctx.fillStyle = COL.ink; ctx.font = `500 24px ${FONT}`; ctx.fillText('ダイエット', x, 140);
     ctx.fillStyle = COL.acc; ctx.font = `900 76px ${FONT}`; ctx.fillText(String(n), x, 212);
     const nw = ctx.measureText(String(n)).width;
-    ctx.font = `900 32px ${FONT}`; ctx.fillText('日目', x+nw+8, 212);
+    ctx.fillStyle = COL.ink; ctx.font = `900 32px ${FONT}`; ctx.fillText('日目', x+nw+8, 212);
   }
   const block = (label, val, unit, y, start) => {
     ctx.fillStyle = COL.sub; ctx.font = `500 24px ${FONT}`; ctx.fillText(label, x, y);
-    ctx.fillStyle = COL.ink; ctx.font = `900 84px ${FONT}`;
+    ctx.fillStyle = COL.acc; ctx.font = `900 84px ${FONT}`;
     const t = val === null ? '--' : val.toFixed(1);
     ctx.fillText(t, x, y+82);
     const tw = ctx.measureText(t).width;
-    ctx.font = `500 32px ${FONT}`; ctx.fillStyle = COL.sub; ctx.fillText(unit, x+tw+8, y+82);
+    ctx.font = `500 32px ${FONT}`; ctx.fillStyle = COL.ink; ctx.fillText(unit, x+tw+8, y+82);
     if (val !== null && start !== null) {
       const d = Math.round((val-start)*10)/10;
       ctx.font = `900 28px ${FONT}`;
-      ctx.fillStyle = d > 0 ? COL.up : d < 0 ? COL.down : COL.sub;
-      ctx.fillText(`開始比 ${sgn(d)}${unit}`, x, y+126);
+      let cx = x;
+      const part = (t, c) => { ctx.fillStyle = c; ctx.fillText(t, cx, y+126); cx += ctx.measureText(t).width; };
+      part('開始比 ', COL.ink);
+      part(sgn(d), d > 0 ? COL.up : COL.acc);
+      part(unit, COL.ink);
     }
   };
   block('体重', w, 'kg', 285, S.w);
