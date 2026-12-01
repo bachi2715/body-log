@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>イラスト切り抜きツール</title>
+<style>
+:root{--bg:#eef3f2;--panel:#fff;--ink:#1f2d2b;--sub:#5b6b68;--acc:#2f7d6d;--line:#cfdad8}
+@media(prefers-color-scheme:dark){:root{--bg:#142120;--panel:#1c2e2c;--ink:#e8f1ef;--sub:#9db3af;--acc:#6cc4b0;--line:#2f4643}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Hiragino Sans","Noto Sans JP",sans-serif}
+main{max-width:560px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:4px 0 12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.row{display:flex;gap:10px}.row>*{flex:1;min-width:0}
+label{display:block;font-size:13px;color:var(--sub);margin-bottom:2px}
+input,select{width:100%;font:inherit;font-size:17px;padding:10px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--ink)}
+input[type=range]{padding:0;border:0;accent-color:var(--acc)}
+select option{color:#000}
+button,.btn{display:block;text-align:center;font:inherit;font-weight:700;border:0;border-radius:12px;padding:13px;background:var(--acc);color:#fff;width:100%;cursor:pointer}
+@media(prefers-color-scheme:dark){button,.btn{color:#0e1b19}}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible,.btn:focus-within{outline:3px solid var(--acc);outline-offset:2px}
+canvas{width:100%;height:auto;border-radius:10px;display:block;border:1px solid var(--line);touch-action:none;cursor:grab;background:#0003}
+.stack{display:grid;gap:10px;margin-top:12px}
+small{color:var(--sub)}
+#msg{min-height:1.4em;font-size:14px;color:var(--acc);margin:8px 0 0}
+a{color:var(--acc)}
+</style>
+</head>
+<body>
+<main>
+<h1>イラスト切り抜きツール</h1>
+
+<section class="card">
+  <label class="btn" style="cursor:pointer">
+    画像を選ぶ
+    <input id="file" type="file" accept="image/*" hidden>
+  </label>
+  <small>切り抜き範囲は 800×675(記録画像の右側部分と同じ比率)です。</small>
+</section>
+
+<section class="card">
+  <canvas id="cv" width="800" height="675" aria-label="切り抜きプレビュー"></canvas>
+  <div class="stack">
+    <div>
+      <label for="zoom">拡大・縮小(ドラッグで位置、ピンチでも拡大縮小できます)</label>
+      <input id="zoom" type="range" min="1" max="6" step="0.01" value="1" disabled>
+    </div>
+  </div>
+</section>
+
+<section class="card">
+  <div class="row">
+    <div><label for="num">ファイル番号 (1〜30)</label><input id="num" type="number" inputmode="numeric" min="1" max="30" value="1"></div>
+    <div><label for="fmt">形式</label>
+      <select id="fmt"><option value="image/webp">WebP(軽い・推奨)</option><option value="image/jpeg">JPEG</option><option value="image/png">PNG</option></select></div>
+    <div><label for="size">出力サイズ</label>
+      <select id="size"><option value="800">800×675</option><option value="1600">1600×1350</option></select></div>
+  </div>
+  <div class="stack"><button id="dl" disabled>切り抜いてダウンロード</button></div>
+  <p id="msg" role="status"></p>
+  <small>ダウンロードしたファイルをそのまま <b>illustrations</b> フォルダにアップロードしてください。ダウンロード後は番号が自動で1つ進みます。</small>
+</section>
+
+<p><small><a href="./">← 記録ツールへ戻る</a></small></p>
+</main>
+
+<script>
+const CW = 800, CH = 675;
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d');
+let img = null, z = 1, cx = 0, cy = 0;
+
+const base = () => Math.max(CW / img.naturalWidth, CH / img.naturalHeight);
+function clamp() {
+  const sc = base() * z, hw = CW / 2 / sc, hh = CH / 2 / sc;
+  cx = Math.min(Math.max(cx, hw), img.naturalWidth - hw);
+  cy = Math.min(Math.max(cy, hh), img.naturalHeight - hh);
+}
+function region() {
+  const sc = base() * z, hw = CW / 2 / sc, hh = CH / 2 / sc;
+  return [cx - hw, cy - hh, hw * 2, hh * 2];
+}
+function draw() {
+  ctx.clearRect(0, 0, CW, CH);
+  if (!img) {
+    ctx.fillStyle = '#8aa39e33'; ctx.fillRect(0, 0, CW, CH);
+    ctx.fillStyle = '#8aa39e'; ctx.font = '500 32px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.fillText('画像を選んでください', CW / 2, CH / 2);
+    return;
+  }
+  const [sx, sy, sw, sh] = region();
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, CW, CH);
+}
+function setZoom(v) {
+  if (!img) return;
+  z = Math.min(6, Math.max(1, v));
+  $('zoom').value = z; clamp(); draw();
+}
+const say = t => $('msg').textContent = t;
+
+// 画像読み込み
+$('file').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const url = URL.createObjectURL(f), im = new Image();
+  im.onload = () => {
+    img = im; z = 1; cx = im.naturalWidth / 2; cy = im.naturalHeight / 2;
+    $('zoom').disabled = false; $('zoom').value = 1; $('dl').disabled = false;
+    say(`${im.naturalWidth}×${im.naturalHeight} の画像を読み込みました`); draw();
+  };
+  im.onerror = () => say('この画像は読み込めませんでした(JPEG / PNG / WebP をお使いください)');
+  im.src = url;
+  e.target.value = '';
+};
+$('zoom').addEventListener('input', e => setZoom(parseFloat(e.target.value)));
+
+// ドラッグ・ピンチ・ホイール
+const ptrs = new Map(); let lastDist = 0;
+const pinch = () => { const [a, b] = [...ptrs.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+cv.addEventListener('pointerdown', e => {
+  cv.setPointerCapture(e.pointerId);
+  ptrs.set(e.pointerId, {x: e.clientX, y: e.clientY});
+  lastDist = ptrs.size === 2 ? pinch() : 0;
+});
+cv.addEventListener('pointermove', e => {
+  const p = ptrs.get(e.pointerId); if (!p || !img) return;
+  const k = CW / cv.getBoundingClientRect().width;
+  if (ptrs.size === 1) {
+    const sc = base() * z;
+    cx -= (e.clientX - p.x) * k / sc; cy -= (e.clientY - p.y) * k / sc;
+  }
+  p.x = e.clientX; p.y = e.clientY;
+  if (ptrs.size === 2) {
+    const d = pinch();
+    if (lastDist) { setZoom(z * d / lastDist); }
+    lastDist = d;
+  }
+  clamp(); draw();
+});
+const up = e => { ptrs.delete(e.pointerId); lastDist = 0; };
+cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+cv.addEventListener('wheel', e => { e.preventDefault(); setZoom(z * (e.deltaY < 0 ? 1.08 : 1 / 1.08)); }, {passive: false});
+
+// 切り抜いて保存
+const EXT = {'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/png': 'png'};
+$('dl').onclick = () => {
+  if (!img) return;
+  const ow = parseInt($('size').value, 10), oh = Math.round(ow * CH / CW);
+  const out = document.createElement('canvas'); out.width = ow; out.height = oh;
+  const [sx, sy, sw, sh] = region();
+  out.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, ow, oh);
+  const type = $('fmt').value;
+  out.toBlob(blob => {
+    if (!blob) return say('画像の作成に失敗しました');
+    const ext = EXT[blob.type] || 'png';
+    let n = Math.min(30, Math.max(1, parseInt($('num').value, 10) || 1));
+    const name = String(n).padStart(2, '0') + '.' + ext;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    say(`${name} を保存しました(${ow}×${oh}、${Math.round(blob.size / 1024)}KB)`);
+    $('num').value = n % 30 + 1;
+  }, type, 0.88);
+};
+
+draw();
+</script>
+</body>
+</html>
