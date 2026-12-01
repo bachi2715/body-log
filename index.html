@@ -25,6 +25,7 @@ canvas{width:100%;height:auto;border-radius:10px;display:block;border:1px solid 
 .pick{display:flex;align-items:center;gap:8px;margin-top:10px}.pick span{flex:1;text-align:center;color:var(--sub);font-size:14px}
 .pick button{width:auto;padding:8px 16px}
 .stack{display:grid;gap:8px;margin-top:10px}
+small{color:var(--sub);display:block;margin-top:8px}
 #msg{min-height:1.4em;font-size:14px;color:var(--acc);margin:8px 0 0}
 </style>
 </head>
@@ -45,10 +46,14 @@ canvas{width:100%;height:auto;border-radius:10px;display:block;border:1px solid 
 <section class="card">
   <canvas id="cv" width="1200" height="675"></canvas>
   <div class="pick">
-    <button class="sub" id="prev" aria-label="前のイラスト">‹</button>
-    <span id="picklabel"></span>
-    <button class="sub" id="next" aria-label="次のイラスト">›</button>
+    <span id="picklabel" style="text-align:left"></span>
+    <button class="sub" id="reroll">再選択</button>
   </div>
+  <div class="row" style="margin-top:10px;align-items:end">
+    <div><label for="nex">直近N枚は選ばない (N)</label><input id="nex" type="number" inputmode="numeric" min="0" max="30" value="5"></div>
+    <div><button class="sub" id="clr" style="padding:14px 10px">履歴をクリア</button></div>
+  </div>
+  <small id="histinfo"></small>
 </section>
 
 <section class="card">
@@ -80,18 +85,17 @@ const COL = {bg:'#121828', ink:'#ffffff', sub:'#a9b1c1', acc:'#58eabd', up:'#ff8
 // ===== ユーティリティ =====
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
-let offset = 0;
 const imgCache = {};
+let current = 0;                        // 現在のイラスト番号(0始まり)
+const HKEY = 'bodylog.illust.history.v1', NKEY = 'bodylog.illust.n.v1';
+let history = [];                       // 作成に使ったイラスト履歴(新しいものが末尾)
+try { history = JSON.parse(localStorage.getItem(HKEY) || '[]').filter(i => Number.isInteger(i) && i >= 0 && i < COUNT); } catch(e) {}
+let savedN = 5;
+try { const v = parseInt(localStorage.getItem(NKEY), 10); if (!isNaN(v)) savedN = v; } catch(e) {}
 
 const pad = n => String(n).padStart(2,'0');
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; };
 const dayNum = s => { const [y,m,d] = s.split('-').map(Number); return Math.floor(Date.UTC(y,m-1,d)/86400000); };
-// 日付に応じた0〜(COUNT-1)のインデックスを返す（例: 1日→0(01番目)、31日→30(31番目)）
-const baseIndex = s => {
-  const d = Number(s.split('-')[2]) || 1;
-  return (((d - 1) % COUNT) + COUNT) % COUNT;
-};
-const curIndex = () => (baseIndex($('date').value || todayStr()) + offset + COUNT*100) % COUNT;
 const num = v => (v === '' || isNaN(parseFloat(v))) ? null : parseFloat(v);
 const sgn = d => d === 0 ? '±0.0' : (d > 0 ? '+' : '-') + Math.abs(d).toFixed(1);
 const diffColor = d => d === 0 ? COL.ink : (d > 0 ? COL.up : COL.acc);
@@ -121,6 +125,37 @@ async function getIllust(idx) {
   return (imgCache[idx] = null);
 }
 
+// ===== ランダム選択 =====
+const getN = () => { const v = parseInt($('nex').value, 10); return isNaN(v) ? 0 : Math.min(Math.max(v, 0), COUNT - 1); };
+const recents = () => getN() > 0 ? history.slice(-getN()) : [];
+const all = () => [...Array(COUNT).keys()];
+async function pick() {
+  const ex = new Set(recents());
+  let pool = all().filter(i => !ex.has(i) && i !== current);
+  if (!pool.length) pool = all().filter(i => !ex.has(i));
+  if (!pool.length) pool = all();
+  let tries = 0, fallback = null;
+  while (pool.length && tries < 8) {            // 画像が無い番号は飛ばす
+    const k = Math.floor(Math.random() * pool.length), i = pool[k];
+    if (fallback === null) fallback = i;
+    if (await getIllust(i)) { current = i; return true; }
+    pool.splice(k, 1); tries++;
+  }
+  if (fallback !== null) current = fallback;    // 画像が見つからない場合はプレースホルダー表示
+  return false;
+}
+function renderInfo() {
+  const ex = recents().reverse();
+  $('histinfo').textContent = ex.length ? `除外中: ${ex.map(i => pad(i+1)).join(', ')}` : '除外なし(履歴なし、またはN=0)';
+}
+function recordUse() {                          // 画像を作成(共有・保存)したときに履歴へ追加
+  if (!imgCache[current]) return;
+  history = history.filter(i => i !== current);
+  history.push(current);
+  try { localStorage.setItem(HKEY, JSON.stringify(history.slice(-COUNT))); } catch(e) {}
+  renderInfo();
+}
+
 // ===== 描画 =====
 async function draw() {
   const date = $('date').value || todayStr();
@@ -135,7 +170,7 @@ async function draw() {
   ctx.fillRect(0,0,W,H);
 
   // 右:イラスト(cover)
-  const idx = curIndex();
+  const idx = current;
   const im = await getIllust(idx);
   ctx.save();
   ctx.beginPath(); ctx.rect(PANEL,0,W-PANEL,H); ctx.clip();
@@ -204,11 +239,24 @@ function updateText(w, f, n) {
 }
 
 // ===== イベント =====
-$('date').addEventListener('change', () => { offset = 0; textTouched = false; draw(); });
+$('date').addEventListener('change', () => { textTouched = false; draw(); });
 ['w','f'].forEach(id => $(id).addEventListener('input', draw));
 $('text').addEventListener('input', () => textTouched = true);
-$('prev').onclick = () => { offset--; draw(); };
-$('next').onclick = () => { offset++; draw(); };
+$('reroll').onclick = async () => {
+  $('reroll').disabled = true;
+  await pick(); await draw();
+  $('reroll').disabled = false;
+};
+$('nex').addEventListener('change', () => {
+  $('nex').value = getN();
+  try { localStorage.setItem(NKEY, String(getN())); } catch(e) {}
+  renderInfo();
+});
+$('clr').onclick = () => {
+  history = [];
+  try { localStorage.removeItem(HKEY); } catch(e) {}
+  renderInfo(); say('使用履歴をクリアしました');
+};
 
 // ===== 共有・保存 =====
 const toBlob = () => new Promise(r => cv.toBlob(r, 'image/png'));
@@ -230,12 +278,14 @@ $('share').onclick = async () => {
   if (navigator.canShare && navigator.canShare({files:[file]})) {
     try {
       await navigator.share({files:[file], text});
+      recordUse();
       say('共有シートからXを選んでください');
     } catch(e) {
       if (e.name !== 'AbortError') say('共有に失敗しました。「画像を保存」をお試しください');
     }
   } else {
     download(blob);
+    recordUse();
     window.open('https://twitter.com/intent/tweet?text=' + encodeURIComponent(text), '_blank');
     say('この環境では画像を直接共有できないため、保存した画像をXで添付してください');
   }
@@ -244,6 +294,7 @@ $('share').onclick = async () => {
 $('dl').onclick = async () => {
   await draw();
   download(await toBlob());
+  recordUse();
   say('画像を保存しました');
 };
 
@@ -251,7 +302,9 @@ $('dl').onclick = async () => {
 $('date').value = todayStr();
 $('w').value = START.w.toFixed(1);
 $('f').value = START.f.toFixed(1);
-draw();
+$('nex').value = Math.min(Math.max(savedN, 0), COUNT - 1);
+renderInfo();
+pick().then(draw);
 </script>
 </body>
 </html>
