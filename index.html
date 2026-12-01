@@ -76,8 +76,9 @@ const START = {
 };
 
 // ===== 画像・デザイン設定 =====
-const COUNT = 31;                       // イラスト枚数(illustrations/01〜31)
-const EXTS = ['webp','png','jpg'];      // 探す拡張子
+const LIST_URL = 'illustrations/list.json';  // 使用する画像ファイル名の一覧
+let files = [];                         // 一覧から読み込んだファイル名
+let listError = '';
 const W = 1200, H = 675, PANEL = 400;   // 左パネル幅=400、右イラスト=800x675
 const FONT = '"Zen Maru Gothic", "Hiragino Maru Gothic ProN", sans-serif';
 const COL = {bg:'#121828', ink:'#ffffff', sub:'#a9b1c1', acc:'#58eabd', up:'#ff8f5e', down:'#58eabd'};
@@ -86,10 +87,10 @@ const COL = {bg:'#121828', ink:'#ffffff', sub:'#a9b1c1', acc:'#58eabd', up:'#ff8
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
 const imgCache = {};
-let current = 0;                        // 現在のイラスト番号(0始まり)
-const HKEY = 'bodylog.illust.history.v1', NKEY = 'bodylog.illust.n.v1';
-let history = [];                       // 作成に使ったイラスト履歴(新しいものが末尾)
-try { history = JSON.parse(localStorage.getItem(HKEY) || '[]').filter(i => Number.isInteger(i) && i >= 0 && i < COUNT); } catch(e) {}
+let current = null;                     // 現在のイラスト(ファイル名)
+const HKEY = 'bodylog.illust.history.v2', NKEY = 'bodylog.illust.n.v1';
+let history = [];                       // 作成に使ったイラスト履歴(ファイル名。新しいものが末尾)
+try { history = JSON.parse(localStorage.getItem(HKEY) || '[]').filter(n => typeof n === 'string'); } catch(e) {}
 let savedN = 5;
 try { const v = parseInt(localStorage.getItem(NKEY), 10); if (!isNaN(v)) savedN = v; } catch(e) {}
 
@@ -115,44 +116,53 @@ function dayCount(date) {
 function loadImg(src) {
   return new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
 }
-async function getIllust(idx) {
-  if (idx in imgCache) return imgCache[idx];
-  const name = pad(idx+1);
-  for (const ext of EXTS) {
-    const im = await loadImg(`illustrations/${name}.${ext}`);
-    if (im) return (imgCache[idx] = im);
-  }
-  return (imgCache[idx] = null);
+async function getIllust(name) {
+  if (!name) return null;
+  if (imgCache[name] !== undefined) return imgCache[name];
+  return (imgCache[name] = await loadImg('illustrations/' + encodeURIComponent(name)));
+}
+
+// ===== イラスト一覧(list.json)の読み込み =====
+async function loadList() {
+  try {
+    const res = await fetch(LIST_URL, {cache: 'no-cache'});
+    if (!res.ok) throw new Error(res.status);
+    const text = (await res.text()).replace(/,\s*([\]}])/g, '$1');   // 末尾のカンマを許容
+    const arr = JSON.parse(text);
+    files = [...new Set(arr.filter(n => typeof n === 'string' && n && !/[\/\\]/.test(n)))];
+    listError = '';
+  } catch(e) { files = []; listError = 'list.json を読み込めませんでした'; }
 }
 
 // ===== ランダム選択 =====
-const getN = () => { const v = parseInt($('nex').value, 10); return isNaN(v) ? 0 : Math.min(Math.max(v, 0), COUNT - 1); };
+const maxN = () => Math.max(files.length - 1, 0);
+const getN = () => { const v = parseInt($('nex').value, 10); return isNaN(v) ? 0 : Math.min(Math.max(v, 0), maxN()); };
 const recents = () => getN() > 0 ? history.slice(-getN()) : [];
-const all = () => [...Array(COUNT).keys()];
 async function pick() {
+  if (!files.length) { current = null; return false; }
   const ex = new Set(recents());
-  let pool = all().filter(i => !ex.has(i) && i !== current);
-  if (!pool.length) pool = all().filter(i => !ex.has(i));
-  if (!pool.length) pool = all();
+  let pool = files.filter(f => !ex.has(f) && f !== current);
+  if (!pool.length) pool = files.filter(f => !ex.has(f));
+  if (!pool.length) pool = [...files];
   let tries = 0, fallback = null;
-  while (pool.length && tries < 8) {            // 画像が無い番号は飛ばす
-    const k = Math.floor(Math.random() * pool.length), i = pool[k];
-    if (fallback === null) fallback = i;
-    if (await getIllust(i)) { current = i; return true; }
+  while (pool.length && tries < 8) {            // 実在しないファイルは飛ばす
+    const k = Math.floor(Math.random() * pool.length), f = pool[k];
+    if (fallback === null) fallback = f;
+    if (await getIllust(f)) { current = f; return true; }
     pool.splice(k, 1); tries++;
   }
-  if (fallback !== null) current = fallback;    // 画像が見つからない場合はプレースホルダー表示
+  if (fallback !== null) current = fallback;    // 見つからない場合はプレースホルダー表示
   return false;
 }
 function renderInfo() {
-  const ex = recents().reverse();
-  $('histinfo').textContent = ex.length ? `除外中: ${ex.map(i => pad(i+1)).join(', ')}` : '除外なし(履歴なし、またはN=0)';
+  const n = recents().length;
+  $('histinfo').textContent = n ? `除外中: 直近${n}枚` : '除外なし(履歴なし、またはN=0)';
 }
 function recordUse() {                          // 画像を作成(共有・保存)したときに履歴へ追加
-  if (!imgCache[current]) return;
-  history = history.filter(i => i !== current);
+  if (!current || !imgCache[current]) return;
+  history = history.filter(f => f !== current);
   history.push(current);
-  try { localStorage.setItem(HKEY, JSON.stringify(history.slice(-COUNT))); } catch(e) {}
+  try { localStorage.setItem(HKEY, JSON.stringify(history.slice(-500))); } catch(e) {}
   renderInfo();
 }
 
@@ -183,10 +193,10 @@ async function draw() {
     g.addColorStop(0,'#b7dcd2'); g.addColorStop(1,'#e9d8c4');
     ctx.fillStyle = g; ctx.fillRect(PANEL,0,W-PANEL,H);
     ctx.fillStyle = 'rgba(31,45,43,.45)'; ctx.font = `500 28px ${FONT}`; ctx.textAlign = 'center';
-    ctx.fillText(`illustrations/${pad(idx+1)}.webp`, PANEL+(W-PANEL)/2, H/2);
+    ctx.fillText(idx ? `illustrations/${idx}` : 'illustrations/list.json', PANEL+(W-PANEL)/2, H/2);
   }
   ctx.restore();
-  $('picklabel').textContent = `イラスト ${idx+1} / ${COUNT}` + (im ? '' : '(未配置)');
+  $('picklabel').textContent = files.length ? `イラスト ${files.indexOf(idx)+1} / ${files.length}` + (im ? '' : '(未配置)') : (listError || '画像一覧が空です');
 
   // 境界のアクセントライン
   ctx.fillStyle = COL.acc;
@@ -302,9 +312,14 @@ $('dl').onclick = async () => {
 $('date').value = todayStr();
 $('w').value = START.w.toFixed(1);
 $('f').value = START.f.toFixed(1);
-$('nex').value = Math.min(Math.max(savedN, 0), COUNT - 1);
-renderInfo();
-pick().then(draw);
+(async () => {
+  await loadList();
+  $('nex').max = maxN();
+  $('nex').value = Math.min(Math.max(savedN, 0), maxN());
+  renderInfo();
+  await pick();
+  draw();
+})();
 </script>
 </body>
 </html>

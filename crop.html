@@ -19,6 +19,8 @@ input[type=range]{padding:0;border:0;accent-color:var(--acc)}
 select option{color:#000}
 button,.btn{display:block;text-align:center;font:inherit;font-weight:700;border:0;border-radius:12px;padding:13px;background:var(--acc);color:#fff;width:100%;cursor:pointer}
 @media(prefers-color-scheme:dark){button,.btn{color:#0e1b19}}
+button.sub{background:transparent;color:var(--ink);border:1px solid var(--line);font-weight:500}
+textarea{width:100%;font:14px/1.5 ui-monospace,Menlo,Consolas,monospace;padding:10px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--ink);resize:none}
 button:disabled{opacity:.4;cursor:default}
 button:focus-visible,input:focus-visible,select:focus-visible,.btn:focus-within{outline:3px solid var(--acc);outline-offset:2px}
 canvas{width:100%;height:auto;border-radius:10px;display:block;border:1px solid var(--line);touch-action:none;cursor:grab;background:#0003}
@@ -52,7 +54,6 @@ a{color:var(--acc)}
 
 <section class="card">
   <div class="row">
-    <div><label for="num">ファイル番号 (1〜30)</label><input id="num" type="number" inputmode="numeric" min="1" max="30" value="1"></div>
     <div><label for="fmt">形式</label>
       <select id="fmt"><option value="image/webp">WebP(軽い・推奨)</option><option value="image/jpeg">JPEG</option><option value="image/png">PNG</option></select></div>
     <div><label for="size">出力サイズ</label>
@@ -60,7 +61,14 @@ a{color:var(--acc)}
   </div>
   <div class="stack"><button id="dl" disabled>切り抜いてダウンロード</button></div>
   <p id="msg" role="status"></p>
-  <small>ダウンロードしたファイルをそのまま <b>illustrations</b> フォルダにアップロードしてください。ダウンロード後は番号が自動で1つ進みます。</small>
+  <small>ファイル名は保存した日時(例: 20261202153045.webp)で自動的に付きます。</small>
+</section>
+
+<section class="card" id="listcard" hidden>
+  <label for="lines">list.json に追記する行</label>
+  <textarea id="lines" rows="2" readonly></textarea>
+  <div class="row stack"><button id="copy">コピー</button><button id="clear" class="sub">クリア</button></div>
+  <small>① ダウンロードした画像を <b>illustrations</b> フォルダにアップロード<br>② <b>illustrations/list.json</b> を開き、末尾の <b>]</b> の直前に上の行を貼り付け(最後の行にもカンマがあって問題ありません)</small>
 </section>
 
 <p><small><a href="./">← 記録ツールへ戻る</a></small></p>
@@ -142,6 +150,29 @@ const up = e => { ptrs.delete(e.pointerId); lastDist = 0; };
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
 cv.addEventListener('wheel', e => { e.preventDefault(); setZoom(z * (e.deltaY < 0 ? 1.08 : 1 / 1.08)); }, {passive: false});
 
+// ファイル名: 現在日時 yyyyMMddHHmmss(同じ秒に重ならないよう、前回より必ず1秒以上進める)
+let lastMs = 0;
+function stamp() {
+  lastMs = Math.max(Date.now(), lastMs + 1000);
+  const d = new Date(lastMs), p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+// list.json 追記用の行
+const lines = [];
+function addLine(name) {
+  lines.push(`  "${name}",`);
+  const t = $('lines'); t.value = lines.join('\n'); t.rows = Math.min(lines.length, 8);
+  $('listcard').hidden = false;
+}
+$('copy').onclick = async () => {
+  const t = $('lines');
+  try { await navigator.clipboard.writeText(t.value); }
+  catch (e) { t.select(); document.execCommand('copy'); }
+  say('追記用の行をコピーしました');
+};
+$('clear').onclick = () => { lines.length = 0; $('lines').value = ''; $('listcard').hidden = true; };
+
 // 切り抜いて保存
 const EXT = {'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/png': 'png'};
 $('dl').onclick = () => {
@@ -154,14 +185,13 @@ $('dl').onclick = () => {
   out.toBlob(blob => {
     if (!blob) return say('画像の作成に失敗しました');
     const ext = EXT[blob.type] || 'png';
-    let n = Math.min(30, Math.max(1, parseInt($('num').value, 10) || 1));
-    const name = String(n).padStart(2, '0') + '.' + ext;
+    const name = stamp() + '.' + ext;
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    addLine(name);
     say(`${name} を保存しました(${ow}×${oh}、${Math.round(blob.size / 1024)}KB)`);
-    $('num').value = n % 30 + 1;
   }, type, 0.88);
 };
 
