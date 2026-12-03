@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>イラスト切り抜きツール</title>
+<title>イラスト切り抜きツール（画像・動画対応）</title>
 <style>
 :root{--bg:#eef3f2;--panel:#fff;--ink:#1f2d2b;--sub:#5b6b68;--acc:#2f7d6d;--line:#cfdad8}
 @media(prefers-color-scheme:dark){:root{--bg:#142120;--panel:#1c2e2c;--ink:#e8f1ef;--sub:#9db3af;--acc:#6cc4b0;--line:#2f4643}}
@@ -12,20 +12,22 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Hir
 main{max-width:560px;margin:0 auto;padding:16px}
 h1{font-size:20px;margin:4px 0 12px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
-.row{display:flex;gap:10px}.row>*{flex:1;min-width:0}
+.row{display:flex;gap:10px;align-items:center}.row>*{flex:1;min-width:0}
 label{display:block;font-size:13px;color:var(--sub);margin-bottom:2px}
-input,select{width:100%;font:inherit;font-size:17px;padding:10px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--ink)}
+input,select{width:100%;font:inherit;font-size:16px;padding:10px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--ink)}
 input[type=range]{padding:0;border:0;accent-color:var(--acc)}
 select option{color:#000}
-button,.btn{display:block;text-align:center;font:inherit;font-weight:700;border:0;border-radius:12px;padding:13px;background:var(--acc);color:#fff;width:100%;cursor:pointer}
+button,.btn{display:block;text-align:center;font:inherit;font-weight:700;border:0;border-radius:12px;padding:12px;background:var(--acc);color:#fff;width:100%;cursor:pointer}
+button.mini{padding:8px 10px;font-size:14px;border-radius:10px}
 @media(prefers-color-scheme:dark){button,.btn{color:#0e1b19}}
-button.sub{background:transparent;color:var(--ink);border:1px solid var(--line);font-weight:500}
+button.sub{background:transparent;color:var(--ink);border:1px solid var(--line);font-weight:600}
 textarea{width:100%;font:14px/1.5 ui-monospace,Menlo,Consolas,monospace;padding:10px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--ink);resize:none}
 button:disabled{opacity:.4;cursor:default}
 button:focus-visible,input:focus-visible,select:focus-visible,.btn:focus-within{outline:3px solid var(--acc);outline-offset:2px}
 canvas{width:100%;height:auto;border-radius:10px;display:block;border:1px solid var(--line);touch-action:none;cursor:grab;background:#0003}
 .stack{display:grid;gap:10px;margin-top:12px}
 small{color:var(--sub)}
+.timebar{display:flex;justify-content:space-between;font-size:13px;color:var(--sub);margin-top:4px;font-variant-numeric:tabular-nums}
 #msg{min-height:1.4em;font-size:14px;color:var(--acc);margin:8px 0 0}
 a{color:var(--acc)}
 </style>
@@ -35,18 +37,43 @@ a{color:var(--acc)}
 <h1>イラスト切り抜きツール</h1>
 
 <section class="card">
-  <label class="btn" style="cursor:pointer">
-    画像を選ぶ
-    <input id="file" type="file" accept="image/*" hidden>
-  </label>
-  <small>切り抜き範囲は 800×675(記録画像の右側部分と同じ比率)です。</small>
+  <div class="row">
+    <label class="btn" style="cursor:pointer">
+      画像を選ぶ
+      <input id="imgFile" type="file" accept="image/*" hidden>
+    </label>
+    <label class="btn sub" style="cursor:pointer">
+      動画を選ぶ
+      <input id="vidFile" type="file" accept="video/*" hidden>
+    </label>
+  </div>
+  <small>切り抜き範囲は 800×675（記録画像の右側部分と同じ比率）です。動画は一時停止して微調整しながら切り抜けます。</small>
+</section>
+
+<section class="card" id="vidCard" hidden>
+  <label for="seek">動画の再生位置</label>
+  <input id="seek" type="range" min="0" max="100" step="0.01" value="0">
+  <div class="timebar">
+    <span id="curTime">00:00.00</span>
+    <span id="durTime">00:00.00</span>
+  </div>
+  <div class="stack">
+    <div class="row">
+      <button id="playBtn" class="mini" type="button">再生</button>
+      <button id="prevFrame" class="mini sub" type="button">-1コマ</button>
+      <button id="nextFrame" class="mini sub" type="button">+1コマ</button>
+      <button id="prevSec" class="mini sub" type="button">-1秒</button>
+      <button id="nextSec" class="mini sub" type="button">+1秒</button>
+    </div>
+  </div>
+  <small>※「1コマ」は約1/30秒（0.033秒）単位で移動します。動画のフレームレートに合わせて調整してください。</small>
 </section>
 
 <section class="card">
   <canvas id="cv" width="800" height="675" aria-label="切り抜きプレビュー"></canvas>
   <div class="stack">
     <div>
-      <label for="zoom">拡大・縮小(ドラッグで位置、ピンチでも拡大縮小できます)</label>
+      <label for="zoom">拡大・縮小（ドラッグで位置、ピンチでも拡大縮小できます）</label>
       <input id="zoom" type="range" min="1" max="6" step="0.01" value="1" disabled>
     </div>
   </div>
@@ -55,72 +82,215 @@ a{color:var(--acc)}
 <section class="card">
   <div class="row">
     <div><label for="fmt">形式</label>
-      <select id="fmt"><option value="image/webp">WebP(軽い・推奨)</option><option value="image/jpeg">JPEG</option><option value="image/png">PNG</option></select></div>
+      <select id="fmt"><option value="image/webp">WebP（軽い・推奨）</option><option value="image/jpeg">JPEG</option><option value="image/png">PNG</option></select></div>
     <div><label for="size">出力サイズ</label>
       <select id="size"><option value="800">800×675</option><option value="1600">1600×1350</option></select></div>
   </div>
-  <div class="stack"><button id="dl" disabled>切り抜いてダウンロード</button></div>
+  <div class="stack"><button id="dl" type="button" disabled>切り抜いてダウンロード</button></div>
   <p id="msg" role="status"></p>
-  <small>ファイル名は保存した日時(例: 20261202153045.webp)で自動的に付きます。</small>
+  <small>ファイル名は保存した日時（例: 20261202153045.webp）で自動的に付きます。</small>
 </section>
 
 <section class="card" id="listcard" hidden>
   <label for="lines">list.json に追記する行</label>
   <textarea id="lines" rows="2" readonly></textarea>
-  <div class="row stack"><button id="copy">コピー</button><button id="clear" class="sub">クリア</button></div>
-  <small>① ダウンロードした画像を <b>illustrations</b> フォルダにアップロード<br>② <b>illustrations/list.json</b> を開き、末尾の <b>]</b> の直前に上の行を貼り付け(最後の行にもカンマがあって問題ありません)</small>
+  <div class="row stack"><button id="copy" type="button">コピー</button><button id="clear" class="sub" type="button">クリア</button></div>
+  <small>① ダウンロードした画像を <b>illustrations</b> フォルダにアップロード<br>② <b>illustrations/list.json</b> を開き、末尾の <b>]</b> の直前に上の行を貼り付け（最後の行にもカンマがあって問題ありません）</small>
 </section>
 
 <p><small><a href="./">← 記録ツールへ戻る</a></small></p>
 </main>
 
+<video id="vid" playsinline preload="auto" style="display:none"></video>
+
 <script>
 const CW = 800, CH = 675;
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
-let img = null, z = 1, cx = 0, cy = 0;
+const vid = $('vid');
 
-const base = () => Math.max(CW / img.naturalWidth, CH / img.naturalHeight);
+// 現在のソース（'image' または 'video'）
+let mode = null;
+let img = null;
+let srcW = 0, srcH = 0;
+let z = 1, cx = 0, cy = 0;
+let rafId = null;
+
+const say = t => $('msg').textContent = t;
+
+const fmtSec = sec => {
+  if (!isFinite(sec) || sec < 0) return '00:00.00';
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, '0')}:${s.toFixed(2).padStart(5, '0')}`;
+};
+
+const base = () => Math.max(CW / srcW, CH / srcH);
+
 function clamp() {
+  if (!srcW || !srcH) return;
   const sc = base() * z, hw = CW / 2 / sc, hh = CH / 2 / sc;
-  cx = Math.min(Math.max(cx, hw), img.naturalWidth - hw);
-  cy = Math.min(Math.max(cy, hh), img.naturalHeight - hh);
+  cx = Math.min(Math.max(cx, hw), srcW - hw);
+  cy = Math.min(Math.max(cy, hh), srcH - hh);
 }
+
 function region() {
   const sc = base() * z, hw = CW / 2 / sc, hh = CH / 2 / sc;
   return [cx - hw, cy - hh, hw * 2, hh * 2];
 }
+
+function currentSource() {
+  if (mode === 'image' && img) return img;
+  if (mode === 'video' && vid.readyState >= 2) return vid;
+  return null;
+}
+
 function draw() {
   ctx.clearRect(0, 0, CW, CH);
-  if (!img) {
+  const src = currentSource();
+  if (!src || !srcW || !srcH) {
     ctx.fillStyle = '#8aa39e33'; ctx.fillRect(0, 0, CW, CH);
-    ctx.fillStyle = '#8aa39e'; ctx.font = '500 32px system-ui, sans-serif';
-    ctx.textAlign = 'center'; ctx.fillText('画像を選んでください', CW / 2, CH / 2);
+    ctx.fillStyle = '#8aa39e'; ctx.font = '500 30px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.fillText('画像または動画を選んでください', CW / 2, CH / 2);
     return;
   }
   const [sx, sy, sw, sh] = region();
-  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, CW, CH);
+  ctx.drawImage(src, sx, sy, sw, sh, 0, 0, CW, CH);
 }
+
 function setZoom(v) {
-  if (!img) return;
+  if (!currentSource()) return;
   z = Math.min(6, Math.max(1, v));
-  $('zoom').value = z; clamp(); draw();
+  $('zoom').value = z;
+  clamp();
+  draw();
 }
-const say = t => $('msg').textContent = t;
+
+function resetView(w, h) {
+  srcW = w; srcH = h;
+  z = 1; cx = w / 2; cy = h / 2;
+  $('zoom').disabled = false;
+  $('zoom').value = 1;
+  $('dl').disabled = false;
+  clamp();
+  draw();
+}
+
+function stopVideoLoop() {
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId);
+    rafId = null;
+  }
+}
+
+function videoLoop() {
+  if (mode !== 'video' || vid.paused || vid.ended) {
+    $('playBtn').textContent = '再生';
+    stopVideoLoop();
+    draw();
+    return;
+  }
+  $('seek').value = vid.currentTime;
+  $('curTime').textContent = fmtSec(vid.currentTime);
+  draw();
+  rafId = requestAnimationFrame(videoLoop);
+}
 
 // 画像読み込み
-$('file').onchange = e => {
+$('imgFile').onchange = e => {
   const f = e.target.files[0]; if (!f) return;
+  vid.pause();
+  stopVideoLoop();
+  $('vidCard').hidden = true;
+
   const url = URL.createObjectURL(f), im = new Image();
   im.onload = () => {
-    img = im; z = 1; cx = im.naturalWidth / 2; cy = im.naturalHeight / 2;
-    $('zoom').disabled = false; $('zoom').value = 1; $('dl').disabled = false;
-    say(`${im.naturalWidth}×${im.naturalHeight} の画像を読み込みました`); draw();
+    mode = 'image';
+    img = im;
+    resetView(im.naturalWidth, im.naturalHeight);
+    say(`${im.naturalWidth}×${im.naturalHeight} の画像を読み込みました`);
+    URL.revokeObjectURL(url);
   };
-  im.onerror = () => say('この画像は読み込めませんでした(JPEG / PNG / WebP をお使いください)');
+  im.onerror = () => {
+    URL.revokeObjectURL(url);
+    say('この画像は読み込めませんでした（JPEG / PNG / WebP をお使いください）');
+  };
   im.src = url;
   e.target.value = '';
 };
+
+// 動画読み込み
+$('vidFile').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  stopVideoLoop();
+  if (vid.src) URL.revokeObjectURL(vid.src);
+  const url = URL.createObjectURL(f);
+  vid.src = url;
+  vid.load();
+  say('動画を読み込んでいます...');
+  e.target.value = '';
+};
+
+vid.onloadedmetadata = () => {
+  mode = 'video';
+  img = null;
+  $('vidCard').hidden = false;
+  $('seek').min = 0;
+  $('seek').max = vid.duration || 0;
+  $('seek').value = 0;
+  $('curTime').textContent = fmtSec(0);
+  $('durTime').textContent = fmtSec(vid.duration || 0);
+  $('playBtn').textContent = '再生';
+  resetView(vid.videoWidth, vid.videoHeight);
+  say(`${vid.videoWidth}×${vid.videoHeight} の動画を読み込みました`);
+};
+
+vid.onseeked = () => {
+  $('seek').value = vid.currentTime;
+  $('curTime').textContent = fmtSec(vid.currentTime);
+  draw();
+};
+
+vid.onerror = () => {
+  say('この動画は読み込めませんでした（MP4 / WebM などブラウザ対応形式をお使いください）');
+};
+
+function seekTo(sec) {
+  if (mode !== 'video' || !isFinite(vid.duration)) return;
+  vid.pause();
+  stopVideoLoop();
+  $('playBtn').textContent = '再生';
+  const target = Math.min(Math.max(0, sec), vid.duration);
+  vid.currentTime = target;
+}
+
+$('seek').addEventListener('input', e => {
+  seekTo(parseFloat(e.target.value));
+});
+
+$('playBtn').onclick = () => {
+  if (mode !== 'video') return;
+  if (vid.paused) {
+    vid.play().then(() => {
+      $('playBtn').textContent = '一時停止';
+      stopVideoLoop();
+      rafId = requestAnimationFrame(videoLoop);
+    }).catch(() => say('再生を開始できませんでした'));
+  } else {
+    vid.pause();
+    $('playBtn').textContent = '再生';
+    stopVideoLoop();
+    draw();
+  }
+};
+
+// 約30fps相当（0.033秒）のコマ送り・戻し
+const FRAME_STEP = 1 / 30;
+$('prevFrame').onclick = () => seekTo(vid.currentTime - FRAME_STEP);
+$('nextFrame').onclick = () => seekTo(vid.currentTime + FRAME_STEP);
+$('prevSec').onclick = () => seekTo(vid.currentTime - 1);
+$('nextSec').onclick = () => seekTo(vid.currentTime + 1);
+
 $('zoom').addEventListener('input', e => setZoom(parseFloat(e.target.value)));
 
 // ドラッグ・ピンチ・ホイール
@@ -132,7 +302,7 @@ cv.addEventListener('pointerdown', e => {
   lastDist = ptrs.size === 2 ? pinch() : 0;
 });
 cv.addEventListener('pointermove', e => {
-  const p = ptrs.get(e.pointerId); if (!p || !img) return;
+  const p = ptrs.get(e.pointerId); if (!p || !currentSource()) return;
   const k = CW / cv.getBoundingClientRect().width;
   if (ptrs.size === 1) {
     const sc = base() * z;
@@ -150,7 +320,7 @@ const up = e => { ptrs.delete(e.pointerId); lastDist = 0; };
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
 cv.addEventListener('wheel', e => { e.preventDefault(); setZoom(z * (e.deltaY < 0 ? 1.08 : 1 / 1.08)); }, {passive: false});
 
-// ファイル名: 現在日時 yyyyMMddHHmmss(同じ秒に重ならないよう、前回より必ず1秒以上進める)
+// ファイル名: 現在日時 yyyyMMddHHmmss
 let lastMs = 0;
 function stamp() {
   lastMs = Math.max(Date.now(), lastMs + 1000);
@@ -176,11 +346,17 @@ $('clear').onclick = () => { lines.length = 0; $('lines').value = ''; $('listcar
 // 切り抜いて保存
 const EXT = {'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/png': 'png'};
 $('dl').onclick = () => {
-  if (!img) return;
+  const src = currentSource();
+  if (!src) return;
+  if (mode === 'video' && !vid.paused) {
+    vid.pause();
+    $('playBtn').textContent = '再生';
+    stopVideoLoop();
+  }
   const ow = parseInt($('size').value, 10), oh = Math.round(ow * CH / CW);
   const out = document.createElement('canvas'); out.width = ow; out.height = oh;
   const [sx, sy, sw, sh] = region();
-  out.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, ow, oh);
+  out.getContext('2d').drawImage(src, sx, sy, sw, sh, 0, 0, ow, oh);
   const type = $('fmt').value;
   out.toBlob(blob => {
     if (!blob) return say('画像の作成に失敗しました');
@@ -191,7 +367,7 @@ $('dl').onclick = () => {
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     addLine(name);
-    say(`${name} を保存しました(${ow}×${oh}、${Math.round(blob.size / 1024)}KB)`);
+    say(`${name} を保存しました（${ow}×${oh}、${Math.round(blob.size / 1024)}KB）`);
   }, type, 0.88);
 };
 
